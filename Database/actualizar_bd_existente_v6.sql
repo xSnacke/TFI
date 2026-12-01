@@ -1,0 +1,123 @@
+-- ============================================================================
+-- SCRIPT DE ACTUALIZACIÓN SIN BORRAR DATOS (v6)
+-- Agrega: Tabla DOMICILIO, campos activo/fecha_alta/user_resp/dni_cuit/telefono,
+--         Rol ENCARGADO, Permiso CONFIGURACION_GESTIONAR y cuentas de prueba.
+-- ============================================================================
+
+USE flow_zapas_db;
+
+DROP PROCEDURE IF EXISTS sp_migrar_v6;
+DELIMITER //
+CREATE PROCEDURE sp_migrar_v6()
+BEGIN
+    DECLARE v_admin INT;
+
+    IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'USUARIO' AND COLUMN_NAME = 'dni_cuit') THEN
+        ALTER TABLE USUARIO ADD COLUMN dni_cuit VARCHAR(20) NULL AFTER nombre;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'USUARIO' AND COLUMN_NAME = 'telefono') THEN
+        ALTER TABLE USUARIO ADD COLUMN telefono VARCHAR(30) NULL AFTER dni_cuit;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'USUARIO' AND COLUMN_NAME = 'fecha_alta') THEN
+        ALTER TABLE USUARIO ADD COLUMN fecha_alta DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP AFTER activo;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'USUARIO' AND COLUMN_NAME = 'user_resp') THEN
+        ALTER TABLE USUARIO ADD COLUMN user_resp INT NULL AFTER fecha_alta;
+        ALTER TABLE USUARIO ADD CONSTRAINT FK_USUARIO_USER_RESP FOREIGN KEY (user_resp) REFERENCES USUARIO (id_usuario) ON UPDATE CASCADE ON DELETE RESTRICT;
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'CLIENTE' AND COLUMN_NAME = 'fecha_alta') THEN
+        ALTER TABLE CLIENTE ADD COLUMN fecha_alta DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP AFTER activo;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'CLIENTE' AND COLUMN_NAME = 'user_resp') THEN
+        ALTER TABLE CLIENTE ADD COLUMN user_resp INT NULL AFTER fecha_alta;
+        ALTER TABLE CLIENTE ADD CONSTRAINT FK_CLIENTE_USER_RESP FOREIGN KEY (user_resp) REFERENCES USUARIO (id_usuario) ON UPDATE CASCADE ON DELETE RESTRICT;
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'PROVEEDOR' AND COLUMN_NAME = 'fecha_alta') THEN
+        ALTER TABLE PROVEEDOR ADD COLUMN fecha_alta DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP AFTER activo;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'PROVEEDOR' AND COLUMN_NAME = 'user_resp') THEN
+        ALTER TABLE PROVEEDOR ADD COLUMN user_resp INT NULL AFTER fecha_alta;
+        ALTER TABLE PROVEEDOR ADD CONSTRAINT FK_PROVEEDOR_USER_RESP FOREIGN KEY (user_resp) REFERENCES USUARIO (id_usuario) ON UPDATE CASCADE ON DELETE RESTRICT;
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'PRODUCTO' AND COLUMN_NAME = 'activo') THEN
+        ALTER TABLE PRODUCTO ADD COLUMN activo TINYINT(1) NOT NULL DEFAULT 1 AFTER precio_actual;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'PRODUCTO' AND COLUMN_NAME = 'fecha_alta') THEN
+        ALTER TABLE PRODUCTO ADD COLUMN fecha_alta DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP AFTER activo;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'PRODUCTO' AND COLUMN_NAME = 'user_resp') THEN
+        ALTER TABLE PRODUCTO ADD COLUMN user_resp INT NULL AFTER fecha_alta;
+        ALTER TABLE PRODUCTO ADD CONSTRAINT FK_PRODUCTO_USER_RESP FOREIGN KEY (user_resp) REFERENCES USUARIO (id_usuario) ON UPDATE CASCADE ON DELETE RESTRICT;
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'PEDIDO' AND COLUMN_NAME = 'user_resp') THEN
+        ALTER TABLE PEDIDO ADD COLUMN user_resp INT NULL AFTER id_usuario;
+        ALTER TABLE PEDIDO ADD CONSTRAINT FK_PEDIDO_USER_RESP FOREIGN KEY (user_resp) REFERENCES USUARIO (id_usuario) ON UPDATE CASCADE ON DELETE RESTRICT;
+        UPDATE PEDIDO SET user_resp = id_usuario WHERE user_resp IS NULL;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'COMPRA' AND COLUMN_NAME = 'user_resp') THEN
+        ALTER TABLE COMPRA ADD COLUMN user_resp INT NULL AFTER id_usuario;
+        ALTER TABLE COMPRA ADD CONSTRAINT FK_COMPRA_USER_RESP FOREIGN KEY (user_resp) REFERENCES USUARIO (id_usuario) ON UPDATE CASCADE ON DELETE RESTRICT;
+        UPDATE COMPRA SET user_resp = id_usuario WHERE user_resp IS NULL;
+    END IF;
+
+    CREATE TABLE IF NOT EXISTS DOMICILIO (
+        id_domicilio INT AUTO_INCREMENT PRIMARY KEY,
+        calle VARCHAR(120) NOT NULL,
+        numero VARCHAR(20) NOT NULL,
+        piso_depto VARCHAR(30) NULL,
+        barrio VARCHAR(80) NULL,
+        localidad VARCHAR(80) NOT NULL,
+        provincia VARCHAR(80) NOT NULL DEFAULT 'Tucumán',
+        codigo_postal VARCHAR(15) NULL,
+        tipo_persona ENUM('CLIENTE', 'PROVEEDOR', 'EMPLEADO') NOT NULL,
+        id_cliente INT NULL,
+        id_proveedor INT NULL,
+        id_usuario INT NULL,
+        activo TINYINT(1) NOT NULL DEFAULT 1,
+        fecha_alta DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT FK_DOMICILIO_CLIENTE FOREIGN KEY (id_cliente) REFERENCES CLIENTE (id_cliente) ON UPDATE CASCADE ON DELETE RESTRICT,
+        CONSTRAINT FK_DOMICILIO_PROVEEDOR FOREIGN KEY (id_proveedor) REFERENCES PROVEEDOR (id_proveedor) ON UPDATE CASCADE ON DELETE RESTRICT,
+        CONSTRAINT FK_DOMICILIO_USUARIO FOREIGN KEY (id_usuario) REFERENCES USUARIO (id_usuario) ON UPDATE CASCADE ON DELETE RESTRICT
+    ) ENGINE=InnoDB;
+
+    INSERT IGNORE INTO PERMISO (nombre_permiso) VALUES ('CONFIGURACION_GESTIONAR');
+    INSERT IGNORE INTO ROL (nombre_rol, descripcion) VALUES
+        ('ENCARGADO', 'Supervisión operativa: ventas, pedidos, devoluciones completas, bajas lógicas, catálogo/precios, proveedores y compras');
+
+    INSERT IGNORE INTO ROL_PERMISO (id_rol, id_permiso)
+    SELECT r.id_rol, p.id_permiso FROM ROL r CROSS JOIN PERMISO p WHERE r.nombre_rol = 'DUENO';
+
+    INSERT IGNORE INTO ROL_PERMISO (id_rol, id_permiso)
+    SELECT r.id_rol, p.id_permiso FROM ROL r
+    JOIN PERMISO p ON p.nombre_permiso IN (
+        'PRODUCTO_GESTIONAR','PRODUCTO_ACTUALIZAR_PRECIO','PROVEEDOR_GESTIONAR','COMPRA_REGISTRAR',
+        'CLIENTE_GESTIONAR','PEDIDO_CREAR_CONFIRMAR','PEDIDO_COBRAR','COMPROBANTE_EMITIR',
+        'PEDIDO_CANCELAR_IMPAGO','PEDIDO_CANCELAR_CON_PAGO'
+    )
+    WHERE r.nombre_rol = 'ENCARGADO';
+
+    SELECT id_usuario INTO v_admin FROM USUARIO WHERE username = 'admin' LIMIT 1;
+    UPDATE USUARIO
+    SET username = CONCAT('vendedor', id_usuario),
+        password_hash = 'PBKDF2$100000$Rmxvd1phcGFzVmVuMjYhIQ==$7O5saD4wOCsglZ03DHNtR3l215Cb84nLsc5Jme0wkwM='
+    WHERE username IS NULL OR username = '';
+
+    UPDATE CLIENTE SET user_resp = v_admin WHERE user_resp IS NULL;
+    UPDATE PROVEEDOR SET user_resp = v_admin WHERE user_resp IS NULL;
+    UPDATE PRODUCTO SET user_resp = v_admin WHERE user_resp IS NULL;
+
+    IF NOT EXISTS (SELECT 1 FROM USUARIO WHERE username = 'encargado') THEN
+        INSERT INTO USUARIO (username, password_hash, nombre, dni_cuit, telefono, email, activo, fecha_alta, user_resp)
+        VALUES ('encargado', 'PBKDF2$100000$Rmxvd1phcGFzRW5jMjYhIQ==$yYEra0cRUbhazPMbfeN0K3UtpveZEI4T5AmUnaCOfQ0=', 'Martín Encargado', '33444555', '381-5112233', 'encargado@flowzapas.com', 1, NOW(), v_admin);
+        INSERT INTO USUARIO_ROL (id_usuario, id_rol, fecha_asignacion)
+        SELECT LAST_INSERT_ID(), id_rol, NOW() FROM ROL WHERE nombre_rol = 'ENCARGADO';
+    END IF;
+END //
+DELIMITER ;
+
+CALL sp_migrar_v6();
+DROP PROCEDURE IF EXISTS sp_migrar_v6;
